@@ -10,6 +10,12 @@
 | **v3: QLoRA fine-tuned (2000 train items, 1 epoch)** | dev, first 300 | **0.8489** | **0.8596** | **0.8402** | **0.4840** | **28.25** |
 | v4: QLoRA fine-tuned (all 9800 train items, 1 epoch) | dev, first 300 | 0.8511 | 0.8575 | 0.8466 | 0.4904 | 29.87 |
 | **v4: QLoRA fine-tuned (all 9800 train items, 1 epoch)** | **dev, 1000** | **0.8533** | **0.8616** | **0.8470** | **0.4961** | **30.47** |
+| Fanar-2-Oryx-IVU (7B), QLoRA fine-tuned (2000 train items), see [FANAR.md](FANAR.md) | dev, first 300 | 0.8479 | 0.8541 | 0.8435 | 0.4787 | 28.80 |
+| v4 + stricter post-processing (new `clean_answer`) | dev, first 300 | 0.8522 | 0.8595 | 0.8468 | – | – |
+| v4 + 3 retrieved train examples in the prompt (no retrieval training), see [progress](progress/2026-11-28_to_2026-12-05/README.md#4-retrieval-of-similar-train-examples) | dev, first 300 | 0.8423 | 0.8476 | 0.8389 | – | – |
+| **MBR selection over Fanar FT + v4 + v3** (see [below](#mbr-selection-over-several-models)) | dev, first 300 | **0.8548** | **0.8643** | **0.8473** | 0.4961 | 25.92 |
+
+Weekly progress reports: [28 Nov – 5 Dec 2026](progress/2026-11-28_to_2026-12-05/README.md) (Fanar results, retrieval, stricter post-processing).
 
 Key observations:
 
@@ -26,6 +32,10 @@ Key observations:
 - The fine-tuned answers tend to be **shorter than the references**. 
 - **Five times more training data (v4) barely helps:** +0.002 F1 over v3 on the same 300 questions, which is not
   statistically significant.
+- **A larger, Arabic-first backbone does not help either.** Fine-tuned Fanar-2-Oryx-IVU (7B) is statistically tied
+  with v3 and v4 (details in [FANAR.md](FANAR.md)).
+- **Choosing the consensus answer of several models helps:** MBR selection over Fanar, v4 and v3 gives 0.8548,
+  +0.0037 over v4, the best result so far, without any new training.
 
 ### However
 
@@ -138,6 +148,39 @@ sign of overfitting.
 **Conclusion:** more of the same data is not the bottleneck. Further gains are more likely
 from adding background knowledge, or from better post-processing.
 
+## MBR selection over several models
+
+**Idea.** Minimum Bayes Risk (MBR) selection: for each question, take the answers of several models and keep the
+one that is most similar to the others (highest mean BERTScore-F1 against the other candidates). This is the
+consensus answer. The reference is not used, so the method can be applied to the test set. It suits BERTScore
+well, because the metric rewards typical, safe phrasings and MBR avoids outliers.
+
+**Setup.** Candidates are the cleaned predictions of fine-tuned Fanar, v4 and v3 on the first 300 dev questions.
+Script: `scripts/mbr_select.py`. Results: `results/mbr/`.
+
+| | BERTScore-F1 | P | R |
+|---|---|---|---|
+| Fanar FT | 0.8479 | 0.8541 | 0.8435 |
+| v3 | 0.8489 | 0.8596 | 0.8402 |
+| v4 | 0.8511 | 0.8575 | 0.8466 |
+| **MBR (Fanar FT + v4 + v3)** | **0.8548** | **0.8643** | **0.8473** |
+| Oracle (always the best of the three, uses the reference) | 0.8742 | | |
+
+- MBR gains **+0.0037 over v4**. The paired standard error is 0.0019, so the gain is about two standard errors
+  and likely real. It needs no new training, only the existing predictions.
+- MBR improves precision *and* recall: it avoids the answers that drift away from what the others say.
+- Selected answers: v3 131, v4 123, Fanar 46. Fanar is chosen less often because v3 and v4 come from the same
+  model and resemble each other, so they "outvote" Fanar.
+- MBR needs at least three candidates. With two, both candidates have the same similarity to each other.
+- The oracle (0.874) shows how much is possible with a perfect choice. More and more diverse candidates should
+  close part of this gap.
+- Confirmed with the official `score.py` (`results/mbr/scores_official_dev300_mbr_fanar_v4_v3.json`):
+  BERTScore-F1 0.8548, ROUGE-L 0.4961, BLEU 25.92. BLEU is lower than for each single model (v3 28.25,
+  v4 29.87, Fanar 28.80), the cause is not yet clear. BERTScore-F1 is the official ranking metric.
+
+**Cost.** Each candidate is a full generation run over the evaluation set. For the test set this means running
+several adapters, or sampling several answers per model.
+
 ## Next steps
 
 Ordered by expected value for effort:
@@ -151,5 +194,11 @@ Ordered by expected value for effort:
 4. Compare LoRA rank (8 / 16 / 32) and training-set size (500 / 1000 / 2000 / 9800) to show how much
    data and capacity the gain actually needs. The v3/v4 result suggests that a few hundred items may already be
    enough for the style.
-5. **Other Backbone Model.** A larger base model (e.g. Qwen2.5-Omni-7B,Qwen2.5-VL). More
-   knowledge for the "significance" questions.
+5. **Other Backbone Model.** Tried with Fanar-2-Oryx-IVU (7B, Qwen2.5-VL-based): no gain after fine-tuning,
+   see [FANAR.md](FANAR.md).
+6. **MBR with more candidates.** Add sampled answers (e.g. 5 per model, temperature ≈ 0.7) to the three greedy
+   answers and select by consensus. This is cheap compared with training and builds on the existing adapters.
+7. **OCR text in the prompt.** Many references contain names written in the image (festivals, brands,
+   universities). Reading them with an OCR model and adding the text to the prompt targets a frequent error type.
+8. **Retrieval of similar train examples.** Add the question/answer pairs of the most similar train images (e.g. by
+   CLIP embedding) to the prompt, so that the model sees the names the annotators use for the same landmarks.

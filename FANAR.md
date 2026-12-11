@@ -104,16 +104,206 @@ Differences, all required by the model:
 **Fair comparison values on the first 300 dev questions:** Qwen v3 = 0.8489, Qwen v4 = 0.8511. Differences below
 about ±0.01 are not meaningful on 300 questions.
 
-**Results:** *pending, the training run has not finished yet.*
+The run was split across sessions: Colab trained steps 0–100, then Kaggle resumed from the checkpoint and
+finished. Validation loss on the same 200 items as for Qwen:
 
-| Variant (first 300 dev questions) | BERTScore-F1 | P | R | ROUGE-L | BLEU |
-|---|---|---|---|---|---|
-| Qwen v3 (2000 items) | 0.8489 | 0.8596 | 0.8402 | 0.4840 | 28.25 |
-| Qwen v4 (9800 items) | 0.8511 | 0.8575 | 0.8466 | 0.4904 | 29.87 |
-| Fanar fine-tuned (2000 items) | – | – | – | – | – |
+| Step | 0 | 50 | 100 | 150 | 200 | 250 |
+|---|---|---|---|---|---|---|
+| Fanar | 1.132 | 0.882 | 0.855 | 0.844 | 0.839 | **0.831** |
+| Qwen (v3 run, for comparison) | ~1.48 | | | | | 0.930 |
+
+Fanar starts lower, learns faster and ends below even Qwen v4 (0.845 after 9800 items). Both models use the
+same tokenizer and the loss covers only the answer tokens, so the values are comparable.
+
+### Results
+
+| Variant (first 300 dev questions) | BERTScore-F1 | P | R | ROUGE-L | BLEU | Mean words |
+|---|---|---|---|---|---|---|
+| Qwen v3 (2000 items) | 0.8489 | 0.8596 | 0.8402 | 0.4840 | 28.25 | 22.9 |
+| Qwen v4 (9800 items) | **0.8511** | 0.8575 | 0.8466 | 0.4904 | 29.87 | 24.1 |
+| **Fanar fine-tuned (2000 items)** | 0.8479 | 0.8541 | 0.8435 | 0.4787 | 28.80 | 23.6 |
+
+**Fine-tuned Fanar is not better than fine-tuned Qwen. It is statistically tied with both.**
+
+| Paired comparison (300 questions) | Mean F1 difference | Standard error | Fanar better on |
+|---|---|---|---|
+| Fanar − Qwen v3 (same 2000 items) | −0.0009 | 0.0028 | 137 / 300 |
+| Fanar − Qwen v4 | −0.0032 | 0.0031 | 121 / 300 |
+
+Both differences are well within one standard error. Our prediction of about 0.855–0.865 was too optimistic.
+
+### Why Fanar did not beat Qwen v4
+
+**1. Fine-tuning made both models write the same way.** After fine-tuning, the answers have almost the same
+length (23.6 vs 24.1 words) and the same precision/recall balance. Fanar's zero-shot advantage over Qwen v1
+(+0.034) came almost entirely from recall, i.e. from complete, descriptive sentences. Qwen learned exactly this
+through fine-tuning, so the advantage disappears.
+
+**2. Fine-tuning also made Fanar more cautious, not only shorter.** On the 28 questions that are both in the
+zero-shot sample and in the first 300 dev questions, zero-shot Fanar used 68 capitalised names that do not
+appear in the question. Fine-tuned Fanar used only 38, about as many as v4 (37). Many references are generic
+("a traditional marketplace"), so the model learned to name things less often. This removed hallucinations
+(no more "Al Ghuwayra", "Komodo", "Alhambra"), but also some correct specifics. Example: zero-shot "Citadel of
+Aleppo" became "likely part of the ancient city of Aleppo" (F1 0.77, v4 0.91).
+
+**3. The remaining knowledge advantage is small and BERTScore barely sees it.** We counted how many of the
+capitalised names in the references (excluding names already in the question) appear in the answer:
+
+| | Fanar FT | Qwen v3 | Qwen v4 |
+|---|---|---|---|
+| Reference names recovered (of 340) | **220 (64.7 %)** | 205 (60.3 %) | 219 (64.4 %) |
+
+With the same 2000 items, Fanar recovers about 4 points more names than Qwen v3, which is the knowledge we hoped
+for. Qwen catches up when it is trained on 9800 items. In BERTScore even the v3 gap is invisible (−0.001),
+because one correct name changes F1 by only a few hundredths, and only on a few questions.
+
+**4. The wins and losses cancel out.** Fanar is more than 0.05 better on 35 questions and more than 0.05 worse on
+44. On 112 questions the difference is below 0.02.
+
+| Fanar clearly better | Fanar clearly worse |
+|---|---|
+| Burj Al Arab, Dubai (v4: "Ritz-Carlton, Cancún") | Daruma incense holder: good-luck charm (v4 correct) |
+| Erbil Citadel (v4: "a large fortress") | lamassu / barjeel: correct description, but without the term v4 uses |
+| Marrakech International Film Festival (v4: "International Film Festival") | Souq Waqif: "Al Koot Tower" (v4: Fanar Islamic Cultural Center) |
+| complete details (Qatar Masters hole 2, wine names; v4 cut off) | Ctesiphon garbled to "Eteseion" (v4 correct) |
+| no instruction echoes; v4 has 3 ("Please provide your answer …") | generic where v4 is specific (Ramses II, Tunis stock exchange) |
+
+**5. Lower loss does not mean higher BERTScore.** As with Qwen v3 → v4, Fanar's clearly lower validation loss
+(0.831 vs 0.930 for v3) did not turn into a higher score. The loss measures how well the model predicts the exact
+reference tokens, while greedy answers converge to the same short, safe style for both models.
+
+### Knowledge before vs. after fine-tuning
+
+**Question:** did fine-tuning change what Fanar *knows*, or only how it answers?
+
+**Data.** Zero-shot Fanar was run on 100 random dev questions and fine-tuned Fanar on the first 300. Only
+**28 questions** are in both sets, so this comparison uses those 28. It is a small sample, and the judgements
+are based on the reference text only (we did not look at the images).
+
+**1. Names from the reference.** For each question we listed the capitalised names in the reference that do not
+already appear in the question (41 in total) and checked whether each answer contains them.
+
+| | Zero-shot Fanar | Fine-tuned Fanar |
+|---|---|---|
+| Reference names recovered (of 41) | 28 (68 %) | 29 (71 %) |
+| All capitalised names used (not in the question) | 68 | 38 |
+
+Fine-tuning did **not** cost reference names. Fanar still finds the same correct names (Sheikh Zayed Grand
+Mosque, Qatar Airways, Palestine Marathon, Bastet …). What it drops are the *extra* names that are not in the
+reference.
+
+**2. Manual check: correct or wrong.** We labelled each answer as *correct*, *unverifiable addition* (a specific
+claim that the reference does not support and that is probably guessed) or *wrong* (contradicts the reference or
+well-known facts).
+
+| Outcome on the 28 questions | Count | Questions |
+|---|---|---|
+| Both correct | 14 | e.g. micro-mosaic, Sheikh Zayed Grand Mosque, Red Cross, Palestine Marathon |
+| **Both wrong** | **5** | Souq Waqif landmark ("Al Khor Mosque" / "Al Koot Tower" instead of the Fanar Islamic Cultural Center), Daruma figure (good-luck charm instead of incense holder), Iraqi flag (both say "green"), Libyan flag (both omit the crescent), Walid Daqqa (both invent a biography: "killed in 2014" / "killed in the 1948 Nakba") |
+| Only zero-shot wrong | 1 | Palestinian flag: wrong stripe order. Fine-tuned lists the colours correctly. |
+| Only fine-tuned wrong | 0 | |
+| Zero-shot adds unverifiable claims, fine-tuned does not | 6 | "Alhambra", "Al Ghuwayra", "Élysée Palace", "Karate1 Casablanca 2024", "tomb of Tutankhamun", "pharaohs" (performer's costume) |
+| Fine-tuned vaguer than zero-shot | 1 | "Citadel of Aleppo" became "likely part of the ancient city of Aleppo" |
+
+In the six questions with unverifiable additions, the rest of the zero-shot answer is correct, and the fine-tuned
+answer is correct. The remaining question (bronze cat) is correct in both, with fine-tuned Fanar naming more reference terms (Eye of
+Horus).
+
+**Result.**
+
+- **Fine-tuning did not change Fanar's knowledge.** Where zero-shot Fanar knows the answer, fine-tuned Fanar knows
+  it too, with the same names. Where zero-shot Fanar does not know (Souq Waqif minaret, Daruma, Iraqi flag, Walid
+  Daqqa), fine-tuned Fanar is wrong as well, often with a different but equally false answer. These are gaps in
+  the base model that 2000 training items do not fill.
+- **What fine-tuning changed is the willingness to guess.** Unverifiable additions fell from 6 to none, and
+  capitalised names overall from 68 to 38. On only one question did this also remove correct detail (Aleppo).
+- Taken together, fine-tuning made Fanar **more reliable but not more knowledgeable**. This matches the BERTScore
+  result: the style changed, the knowledge did not.
+
+### Answer length and style: would more training help?
+
+**Question:** is the style of fine-tuned Fanar already close to the references, or is there room that more
+training (for example all 9800 items, as for Qwen v4) could fill?
+
+**Length.** Fine-tuned Fanar already matches the reference length distribution almost exactly:
+
+| Words per answer | Mean | 10th pct. | 25th | Median | 75th | 90th | Sentences | Share with 1 sentence |
+|---|---|---|---|---|---|---|---|---|
+| Reference | 24.9 | 15 | 18 | 24 | 30 | 37 | 1.23 | 78 % |
+| Fanar FT | 23.6 | 14 | 18 | 22 | 29 | 36 | 1.20 | 80 % |
+| Qwen v3 | 22.9 | 14 | 17 | 22 | 27 | 34 | 1.15 | 86 % |
+| Qwen v4 | 24.1 | 15 | 18 | 23 | 29 | 37 | 1.23 | 78 % |
+
+Per question, the median ratio of answer length to reference length is 0.95 (v4: 1.00). The correlation between
+answer length and reference length is 0.61, the same as for v3 and v4. So the model adapts its length to the
+question as well as Qwen does.
+
+**Style.** The phrasing markers match the references closely:
+
+| Share of answers | Reference | Fanar FT | Qwen v4 |
+|---|---|---|---|
+| starts with "The image shows/depicts" | 11 % | 11 % | 12 % |
+| hedges ("likely", "possibly", "appears", …) | 22 % | 25 % | 24 % |
+| "symbolize" | 10 % | 12 % | 9 % |
+| "significant/significance" | 7 % | 6 % | 9 % |
+| words from the question among the first 10 words | 41 % | 40 % | 43 % |
+
+The most frequent openings are the same as in the references ("The image shows", "The image depicts",
+"The person is", "The individuals are", "The flags represent"). Fanar no longer restates the question, and
+post-processing changes nothing (raw and cleaned predictions are identical).
+
+**Where length still costs points.** We grouped the questions by the ratio of answer length to reference length:
+
+| Length ratio | Questions | F1 | P | R |
+|---|---|---|---|---|
+| < 0.7 (too short) | 40 | 0.823 | 0.872 | 0.780 |
+| 0.7–1.3 (about right) | 225 | **0.858** | 0.862 | 0.854 |
+| > 1.3 (too long) | 35 | 0.813 | 0.780 | 0.848 |
+
+Answers that are too short lose recall and answers that are too long lose precision, as expected. On the 225
+questions with matching length, Fanar (0.858) and v4 (0.857) are identical.
+
+**Upper bound for more training.** Suppose more training brought *every* mis-sized answer to the F1 of the
+well-sized ones (0.858). The overall score would rise by at most **+0.010**, to about 0.858. That is unrealistic,
+because the length of a reference cannot be predicted from the image and the question alone: 37 of the 65
+two-sentence references get a one-sentence answer from Fanar, and 35 from v4. For Qwen, five times more data
+(v3 → v4) reduced too-short answers only from 46 to 37 and gained +0.002.
+
+**Validation loss.** The loss is still falling, but more and more slowly: −0.011, −0.005 and −0.008 per 50 steps
+at the end, partly because the learning rate decays to zero. For Qwen, a loss drop from 0.930 to 0.845 gave only
++0.002 F1.
+
+**Conclusion: more training of the same kind is unlikely to help.** Length and style are already at the level of
+the references and of v4. The realistic gain from training on all 9800 items is around +0.002 to +0.005, which is
+not measurable on 300 questions. For Fanar that run would also take about 35 GPU hours (975 steps at about
+2.1 min each). The remaining gap to the references is content: which facts and names the answer contains. It is
+not form, and more examples of the same style do not close it.
+
+### Conclusion
+
+- With identical training (2000 items), **Fanar and Qwen reach the same BERTScore**. The larger, culturally
+  trained backbone brings slightly more correct names (+4 points over v3), but BERTScore does not reward them.
+- Fanar's practical advantages are cleaner output (no instruction echoes or repetitions, so post-processing
+  changes nothing) and a lower loss. Its disadvantages are 2.5× the parameters and much slower training and
+  inference.
+- For this metric the backbone is not the bottleneck. The fine-tuned answers of both models are already close to
+  the reference style. Further BERTScore gains would need answers that match the reference *content* more closely,
+  for example by naming exactly what the reference names.
+- Whether Fanar is better **in content** can only be decided by manual evaluation. The per-item file below makes
+  that possible.
+- **Fanar is still useful as an additional candidate.** Fanar and Qwen are equal on average but differ per question
+  (Fanar is clearly better on 35 questions and clearly worse on 44). MBR selection over Fanar FT, v4 and v3
+  (consensus answer, no reference needed) reaches **0.8548**, +0.0037 over v4 (standard error 0.0019). Always
+  picking the best of the three would give 0.874. See [README: MBR selection](README.md#mbr-selection-over-several-models).
 
 ## Files
 
 - `results/fanar/fanar_answers_scored.json`: the 100 zero-shot Fanar answers with per-item BERTScore P/R/F1,
   next to the v4 answers and scores and the F1 difference per question.
 - `notebooks/fanar/`: the fine-tuning notebooks for Kaggle and Colab.
+- `results/fanar/qlora_r16_n2000/`: training history, official scores, predictions (raw and cleaned, identical
+  here), the adapter config, and `dev300_fanar_vs_qwen_scored.json`. That file holds Fanar, v3 and v4 answers with
+  per-item BERTScore for the first 300 dev questions, plus the F1 difference to v4.
+- `scripts/mbr_select.py`, `results/mbr/`: MBR selection over several prediction files and its result.
+- `models/fanar_qlora_r16_n2000/adapter_final/`: the trained LoRA adapter (160 MB, base model
+  `QCRI/Fanar-2-Oryx-IVU`).
